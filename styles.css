@@ -111,6 +111,12 @@ main { max-width: 640px; margin: 0 auto; padding: 4px 16px calc(100px + env(safe
 .mini .value { font-size: 20px; font-weight: 750; margin: 2px 0; letter-spacing: -0.01em; }
 .mini .sub { font-size: 12px; color: var(--muted); }
 
+.brief { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; text-decoration: none; color: var(--text); font: inherit; cursor: pointer; }
+.brief .li-main b { font-size: 15.5px; }
+.brief-icon { width: 40px; height: 40px; flex: none; border-radius: 12px; background: var(--accent-soft); color: var(--accent); display: grid; place-items: center; }
+.brief-icon svg { width: 22px; height: 22px; }
+.brief-go { color: var(--accent); font-weight: 650; font-size: 14px; white-space: nowrap; }
+.muted-card { border-style: dashed; box-shadow: none; background: transparent; }
 .empty { text-align: center; color: var(--muted); padding: 28px 12px; }
 .empty b { display: block; color: var(--text); margin-bottom: 4px; }
 .empty-inline { color: var(--muted); font-size: 14px; padding: 6px 0; }

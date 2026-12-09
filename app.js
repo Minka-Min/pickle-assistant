@@ -3,7 +3,7 @@
    - 모든 데이터는 이 기기의 localStorage에만 저장된다. 서버로 보내지 않는다.
    - 서류함에는 목록·만료일·발급처만 저장한다. 고유식별번호는 입력을 막는다. */
 
-const APP_VERSION = '0.1.0';
+const APP_VERSION = '0.1.1';
 const KEY = 'pickle.v1';
 const PIN_LEN = 6;
 const ALERT_DAYS = 60;          // 서류 만료 알림 기준(일)
@@ -13,7 +13,7 @@ function defaultState() {
   return {
     version: 1,
     todos: [], events: [], docs: [], inbody: [], ledger: [],
-    settings: { name: '', pinHash: null, pinSalt: null, lockOnHide: true }
+    settings: { name: '', pinHash: null, pinSalt: null, lockOnHide: true, briefUrl: '' }
   };
 }
 function normalize(s) {
@@ -195,6 +195,17 @@ function renderToday() {
     <h2>${greet}${state.settings.name ? `, ${esc(state.settings.name)}님` : ''}</h2>
     <p class="hero-sub">${parts.join(' · ')}</p>
   </section>
+
+  ${state.settings.briefUrl
+    ? `<a class="card brief" href="${esc(state.settings.briefUrl)}" target="_blank" rel="noopener noreferrer">
+        <span class="brief-icon"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></span>
+        <span class="li-main"><b>업무 아침 브리핑</b><small>회사 일정 · 미확인 메일 · 할 일 (평일 아침 갱신)</small></span>
+        <span class="brief-go">열기 ↗</span>
+      </a>`
+    : `<button class="card brief muted-card" data-action="edit-brief">
+        <span class="li-main"><b>업무 아침 브리핑 연결</b><small>Notion 브리핑 페이지 주소를 넣으면 여기서 바로 열 수 있어요</small></span>
+        <span class="brief-go">연결</span>
+      </button>`}
 
   <div class="card">
     <div class="card-head"><h3>오늘 일정</h3><button class="text-btn" data-action="event-add" data-date="${t}">+ 추가</button></div>
@@ -529,6 +540,8 @@ function renderSettings() {
     <h3>기본</h3>
     <div class="set-row"><div><b>호칭</b><small>${s.name ? esc(s.name) + '님' : '설정 안 함'}</small></div>
       <button class="btn ghost sm" data-action="edit-name">변경</button></div>
+    <div class="set-row"><div><b>아침 브리핑 링크</b><small>${s.briefUrl ? '연결됨 (이 기기에만 저장)' : '연결 안 함'}</small></div>
+      <button class="btn ghost sm" data-action="edit-brief">${s.briefUrl ? '변경' : '연결'}</button></div>
   </div>
 
   <div class="card">
@@ -718,6 +731,12 @@ const ACTIONS = {
       <label>호칭<input name="name" maxlength="12" required value="${esc(state.settings.name)}"></label>
       <div class="form-actions"><button class="btn primary">저장</button></div>
     </form>`),
+  'edit-brief': () => openSheet('아침 브리핑 링크', `
+    <form class="form" data-form="brief">
+      <label>Notion 페이지 주소<input name="url" type="url" inputmode="url" maxlength="400" value="${esc(state.settings.briefUrl || '')}" placeholder="https://www.notion.so/..."></label>
+      <p class="muted small" style="margin:0">주소는 이 기기에만 저장돼요. 비우고 저장하면 연결이 해제돼요.</p>
+      <div class="form-actions"><button class="btn primary">저장</button></div>
+    </form>`),
   'pin-set': () => showLock('set', '새 PIN 6자리를 입력하세요'),
   'pin-change': () => showLock('verify-change', '현재 PIN을 입력하세요'),
   'pin-remove': () => showLock('verify-remove', '해제하려면 현재 PIN을 입력하세요'),
@@ -781,6 +800,12 @@ const FORMS = {
     const rec = { id: v.id || uid(), type: v.type === 'income' ? 'income' : 'expense', date: v.date, amount, cat: v.cat, memo: (v.memo || '').trim() };
     upsert('ledger', rec); save(); closeSheet();
     ui.moneyMonth = rec.date.slice(0, 7); render(); toast('기록했어요');
+  },
+  brief: (f) => {
+    const url = (f.elements.url.value || '').trim();
+    if (url && !/^https:\/\/[^\s]+$/i.test(url)) return formError(f, 'https:// 로 시작하는 주소만 넣을 수 있어요.');
+    state.settings.briefUrl = url; save(); closeSheet(); render();
+    toast(url ? '브리핑을 연결했어요' : '연결을 해제했어요');
   },
   name: (f) => {
     const name = (f.elements.name.value || '').trim();

@@ -1,6 +1,6 @@
 /* 피클 비서 서비스 워커: 앱 화면을 캐시해 오프라인에서도 열리게 한다.
    파일을 고친 뒤 배포할 때는 CACHE 버전을 올린다. */
-const CACHE = 'pickle-v0.1.0';
+const CACHE = 'pickle-v0.1.1';
 const ASSETS = [
   './',
   './index.html',
@@ -13,7 +13,8 @@ const ASSETS = [
 ];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)));
+  // 브라우저 HTTP 캐시를 건너뛰고 서버에서 새로 받아야 옛 CSS·JS가 섞이지 않는다.
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS.map((u) => new Request(u, { cache: 'reload' })))));
   self.skipWaiting();
 });
 
@@ -31,7 +32,7 @@ self.addEventListener('fetch', (e) => {
   if (req.method !== 'GET' || new URL(req.url).origin !== self.location.origin) return;
   e.respondWith(
     caches.match(req, { ignoreSearch: true }).then((hit) => {
-      const net = fetch(req)
+      const net = fetch(req, { cache: 'no-cache' })
         .then((res) => {
           if (res.ok) {
             const copy = res.clone();
