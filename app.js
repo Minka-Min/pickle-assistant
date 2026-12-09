@@ -3,7 +3,7 @@
    - 모든 데이터는 이 기기의 localStorage에만 저장된다. 서버로 보내지 않는다.
    - 서류함에는 목록·만료일·발급처만 저장한다. 고유식별번호는 입력을 막는다. */
 
-const APP_VERSION = '0.1.1';
+const APP_VERSION = '0.1.2';
 const KEY = 'pickle.v1';
 const PIN_LEN = 6;
 const ALERT_DAYS = 60;          // 서류 만료 알림 기준(일)
@@ -40,6 +40,119 @@ function upsert(coll, rec) {
   if (i >= 0) arr[i] = rec; else arr.push(rec);
 }
 function removeItem(coll, id) { state[coll] = state[coll].filter((x) => x.id !== id); }
+
+/* ---------- 동기화 (비공개 Gist에서 읽기) ----------
+   Gist ID는 localStorage에만 두고 소스코드에는 넣지 않는다.
+   Gist에 올려 둔 pickle-state.json이 이 기기보다 새로울 때만 기록을 바꾼다. */
+const SYNC_KEY = 'pickle.sync';
+const PRESYNC_KEY = 'pickle.presync';
+const GIST_FILE = 'pickle-state.json';
+const GIST_ID_RE = /^[0-9a-f]{8,64}$/i;
+const SYNC_GAP = 60 * 1000;   // 자동 동기화 최소 간격(GitHub API 호출 한도 보호)
+let syncCfg = loadSync();
+let syncing = false;
+function loadSync() {
+  try {
+    const o = JSON.parse(localStorage.getItem(SYNC_KEY) || '{}');
+    return {
+      gistId: typeof o.gistId === 'string' ? o.gistId : '',
+      lastSyncAt: Number(o.lastSyncAt) || 0,
+      checkedAt: Number(o.checkedAt) || 0
+    };
+  } catch (e) { return { gistId: '', lastSyncAt: 0, checkedAt: 0 }; }
+}
+function saveSync() {
+  try { localStorage.setItem(SYNC_KEY, JSON.stringify(syncCfg)); }
+  catch (e) { /* 저장 공간이 없으면 다음에 다시 시도한다 */ }
+}
+const syncOn = () => GIST_ID_RE.test(syncCfg.gistId);
+const fmtWhen = (ts) => {
+  if (!ts) return '아직 없음';
+  const d = new Date(ts);
+  return `${d.getMonth() + 1}월 ${d.getDate()}일 ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+};
+// Gist 주소를 붙여 넣어도 되고 ID만 넣어도 된다
+function gistIdOf(text) { const m = String(text || '').trim().match(/[0-9a-f]{8,64}/i); return m ? m[0] : ''; }
+
+async function fetchGistState() {
+  const url = `https://api.github.com/gists/${encodeURIComponent(syncCfg.gistId)}?t=${Date.now()}`;
+  let res;
+  try {
+    res = await fetch(url, { cache: 'no-store', headers: { Accept: 'application/vnd.github+json' } });
+  } catch (e) { throw new Error('인터넷에 연결하지 못했어요.'); }
+  if (res.status === 404) throw new Error('Gist를 찾을 수 없어요. ID를 확인하세요.');
+  if (res.status === 403 || res.status === 429) throw new Error('GitHub 요청 한도를 넘었어요. 잠시 뒤 다시 시도하세요.');
+  if (!res.ok) throw new Error(`GitHub 오류 (${res.status})`);
+  const gist = await res.json();
+  const f = gist.files && gist.files[GIST_FILE];
+  if (!f) throw new Error(`Gist에 ${GIST_FILE} 파일이 없어요.`);
+  let text = f.content || '';
+  if (f.truncated && f.raw_url) {               // 파일이 커서 잘려 왔으면 원본을 다시 받는다
+    const raw = await fetch(`${f.raw_url}?t=${Date.now()}`, { cache: 'no-store' });
+    if (raw.ok) text = await raw.text();
+  }
+  let data;
+  try { data = JSON.parse(text); } catch (e) { throw new Error('Gist 파일을 읽지 못했어요(형식 오류).'); }
+  if (!data || typeof data !== 'object' || !('settings' in data)) throw new Error('피클 백업 형식이 아니에요.');
+  const stamp = Date.parse(data.exportedAt || '') || Date.parse(gist.updated_at || '') || Date.now();
+  return { data, stamp };
+}
+
+function applyRemote(data) {
+  const cur = state.settings;
+  const keep = { pinHash: cur.pinHash, pinSalt: cur.pinSalt, lockOnHide: cur.lockOnHide, briefUrl: cur.briefUrl };
+  try { localStorage.setItem(PRESYNC_KEY, JSON.stringify(state)); }   // 덮어쓰기 전 상태를 남겨 둔다
+  catch (e) { /* 무시 */ }
+  state = normalize(data);
+  state.settings.pinHash = keep.pinHash;
+  state.settings.pinSalt = keep.pinSalt;
+  state.settings.lockOnHide = keep.lockOnHide;
+  state.settings.briefUrl = keep.briefUrl;
+  save();
+}
+
+async function syncNow(opts) {
+  const o = opts || {};
+  if (!syncOn()) { if (!o.quiet) toast('먼저 Gist를 연결하세요'); return false; }
+  if (syncing) return false;
+  if (!o.manual && !o.force && syncCfg.checkedAt && Date.now() - syncCfg.checkedAt < SYNC_GAP) return false;
+  syncing = true;
+  try {
+    const r = await fetchGistState();
+    syncCfg.checkedAt = Date.now();
+    let got = false;
+    if (o.force || !syncCfg.lastSyncAt || r.stamp > syncCfg.lastSyncAt) {
+      applyRemote(r.data);
+      syncCfg.lastSyncAt = r.stamp;
+      got = true;
+    }
+    saveSync();
+    if (got) { render(); toast('새 데이터를 불러왔어요'); }
+    else if (o.manual) { render(); toast('이미 최신 상태예요'); }
+    else if (currentView() === 'settings') render();
+    return true;
+  } catch (e) {
+    syncCfg.checkedAt = Date.now(); saveSync();
+    if (!o.quiet) { toast(e.message || '동기화하지 못했어요'); if (currentView() === 'settings') render(); }
+    return false;
+  } finally { syncing = false; }
+}
+
+// 앱이 #gist=<id> 또는 ?gist=<id> 로 열리면 연결하고 주소창에서 파라미터를 지운다
+function takeGistParam() {
+  const q = new URLSearchParams(location.search);
+  let id = q.get('gist') || q.get('sync') || '';
+  let fromHash = false;
+  const m = /^(?:gist|sync)=(.+)$/.exec(location.hash.slice(1));
+  if (!id && m) { id = m[1]; fromHash = true; }
+  if (!id) return '';
+  q.delete('gist'); q.delete('sync');
+  const qs = q.toString();
+  const hash = fromHash ? '' : location.hash;
+  try { history.replaceState(null, '', location.pathname + (qs ? `?${qs}` : '') + hash); }
+  catch (e) { /* 무시 */ }
+  try { return decodeURIComponent(id).trim(); } catch (e) { return id.trim(); }
+}
 
 /* ---------- 도우미 ---------- */
 const $ = (s) => document.querySelector(s);
@@ -567,6 +680,22 @@ function renderSettings() {
   </div>
 
   <div class="card">
+    <h3>동기화</h3>
+    <div class="set-row"><div><b>Gist 저장소</b><small>${syncOn() ? `연결됨 · ${esc(syncCfg.gistId.slice(0, 8))}…` : '연결 안 함'}</small></div>
+      <span class="badge ${syncOn() ? 'ok' : ''}">${syncOn() ? '연결됨' : '미연결'}</span></div>
+    <div class="set-row"><div><b>마지막 동기화</b><small>${syncOn() ? fmtWhen(syncCfg.lastSyncAt) : '—'}</small></div></div>
+    <form class="inline-form" data-form="sync">
+      <input name="gistId" maxlength="200" placeholder="Gist ID 또는 주소" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="done" value="${syncOn() ? esc(syncCfg.gistId) : ''}">
+      <button class="btn primary sm">저장</button>
+    </form>
+    <div class="row2" style="margin-top:8px">
+      <button class="btn ghost" data-action="sync-now"${syncOn() ? '' : ' disabled'}>지금 동기화</button>
+      <button class="btn ghost" data-action="sync-off"${syncOn() ? '' : ' disabled'}>연결 해제</button>
+    </div>
+    <p class="muted small" style="margin:10px 0 0">비공개 Gist에 올려 둔 <b>${GIST_FILE}</b> 파일을 읽어 와요. Gist 쪽이 더 새로울 때만 이 기기 기록을 바꾸고, PIN·잠금 설정은 그대로 둡니다. 이 기기에서 고친 내용은 Gist로 올라가지 않아요.</p>
+  </div>
+
+  <div class="card">
     <h3>아이폰 홈 화면에 추가</h3>
     ${isStandalone() ? '<p class="small" style="margin:0"><span class="badge ok">홈 화면 앱으로 실행 중</span></p>' : `
     <ol class="steps">
@@ -742,6 +871,11 @@ const ACTIONS = {
   'pin-remove': () => showLock('verify-remove', '해제하려면 현재 PIN을 입력하세요'),
   'toggle-lockhide': () => { state.settings.lockOnHide = !state.settings.lockOnHide; save(); render(); },
   'lock-now': () => showLock('unlock', 'PIN을 입력하세요'),
+  'sync-now': () => { if (!syncOn()) return toast('먼저 Gist를 연결하세요'); syncNow({ manual: true }); },
+  'sync-off': () => {
+    if (!confirm('이 기기의 Gist 연결을 해제할까요? 이 기기에 있는 기록은 그대로 남아요.')) return;
+    syncCfg = { gistId: '', lastSyncAt: 0, checkedAt: 0 }; saveSync(); render(); toast('연결을 해제했어요');
+  },
   export: () => exportBackup(),
   import: () => $('#import-file').click(),
   wipe: () => {
@@ -811,6 +945,16 @@ const FORMS = {
     const name = (f.elements.name.value || '').trim();
     if (!name) return;
     state.settings.name = name; save(); closeSheet(); render(); toast('호칭을 바꿨어요');
+  },
+  sync: (f) => {
+    const id = gistIdOf(f.elements.gistId.value);
+    if (!id) return formError(f, 'Gist ID(또는 Gist 주소)를 넣어 주세요.');
+    const changed = id !== syncCfg.gistId;
+    syncCfg.gistId = id;
+    if (changed) { syncCfg.lastSyncAt = 0; syncCfg.checkedAt = 0; }
+    saveSync(); render();
+    toast(changed ? 'Gist를 연결했어요' : 'Gist ID를 저장했어요');
+    syncNow({ manual: true, force: changed });
   }
 };
 document.addEventListener('submit', (e) => {
@@ -839,10 +983,21 @@ document.addEventListener('input', (e) => {
 });
 
 /* ---------- 시작 ---------- */
+const linkedGist = takeGistParam();
+if (linkedGist) {
+  const id = gistIdOf(linkedGist);
+  if (!id) toast('Gist 주소에서 ID를 찾지 못했어요');
+  else { syncCfg.gistId = id; syncCfg.lastSyncAt = 0; syncCfg.checkedAt = 0; saveSync(); }
+}
 render();
 if (state.settings.pinHash) showLock('unlock', 'PIN을 입력하세요');
-// 자정을 넘기거나 오래 열어두면 '오늘' 기준을 다시 계산한다
-document.addEventListener('visibilitychange', () => { if (!document.hidden && lock.mode !== 'unlock') render(); });
+if (syncOn()) syncNow({ quiet: !linkedGist, force: !!linkedGist });
+// 자정을 넘기거나 오래 열어두면 '오늘' 기준을 다시 계산하고, Gist에 새 데이터가 있으면 받아온다
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return;
+  if (lock.mode !== 'unlock') render();
+  syncNow({ quiet: true });
+});
 
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || ['localhost', '127.0.0.1'].includes(location.hostname))) {
   window.addEventListener('load', () => { navigator.serviceWorker.register('sw.js').catch(() => {}); });

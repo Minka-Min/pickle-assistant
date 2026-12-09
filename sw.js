@@ -1,6 +1,6 @@
 /* 피클 비서 서비스 워커: 앱 화면을 캐시해 오프라인에서도 열리게 한다.
    파일을 고친 뒤 배포할 때는 CACHE 버전을 올린다. */
-const CACHE = 'pickle-v0.1.1';
+const CACHE = 'pickle-v0.1.2';
 const ASSETS = [
   './',
   './index.html',
@@ -29,7 +29,9 @@ self.addEventListener('activate', (e) => {
 // 캐시를 먼저 보여주고, 뒤에서 새 버전을 받아 캐시를 갱신한다.
 self.addEventListener('fetch', (e) => {
   const req = e.request;
-  if (req.method !== 'GET' || new URL(req.url).origin !== self.location.origin) return;
+  if (req.method !== 'GET') return;
+  // Gist API(api.github.com) 같은 다른 주소는 캐시하지 않고 네트워크로 그대로 통과시킨다.
+  if (new URL(req.url).origin !== self.location.origin) return;
   e.respondWith(
     caches.match(req, { ignoreSearch: true }).then((hit) => {
       const net = fetch(req, { cache: 'no-cache' })

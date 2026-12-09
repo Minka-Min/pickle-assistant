@@ -20,6 +20,16 @@
 - PIN은 SHA-256 해시로만 저장하며, 백업 파일에는 넣지 않습니다. 화면을 가리는 잠금이라 데이터 자체를 암호화하지는 않습니다.
 - 서류 원본과 고유식별번호는 저장하지 않습니다(사양서 7장).
 
+## 동기화 (비공개 Gist)
+
+기기 밖에 둔 비공개 Gist의 `pickle-state.json`을 읽어 와 기록을 맞출 수 있습니다. Gist ID는 소스코드에 넣지 않고 그 기기의 `localStorage`(`pickle.sync`)에만 저장합니다.
+
+- **연결**: `https://minka-min.github.io/pickle-assistant/?gist=<gist_id>` 로 한 번 열면 연결되고 주소창의 `?gist=`는 지워집니다. 설정 화면의 `동기화` 카드에 Gist ID(또는 Gist 주소)를 넣어 저장해도 됩니다.
+- **읽기 전용**: 앱 시작 시와 앱으로 돌아올 때 Gist를 확인해, Gist 쪽 `exportedAt`이 마지막 동기화보다 새로울 때만 기록을 바꿉니다. 이 기기에서 고친 내용은 Gist로 올라가지 않습니다.
+- **기기 설정 유지**: `pinHash`·`pinSalt`·`lockOnHide`·아침 브리핑 링크는 덮어쓰지 않습니다. 덮어쓰기 직전 상태는 `pickle.presync`에 한 번 남깁니다.
+- 자동 확인은 60초에 한 번으로 제한합니다(GitHub API 호출 한도 보호).
+- 서비스 워커는 `api.github.com` 요청을 캐시하지 않고 네트워크로 넘깁니다.
+
 ## 내 PC에서 실행
 
 ```powershell
